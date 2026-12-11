@@ -56,6 +56,7 @@
               class="link"
               type="button"
               :data-testid="`action-${row.id}-${action}`"
+              :title="actionHint(action)"
               @click="runAction(action, row)"
             >
               {{ action }}
@@ -73,9 +74,10 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
-        <label v-for="field in meta.fields" :key="field" class="create-field">
+        <p class="page-desc">{{ createHint }}</p>
+        <label v-for="field in createFieldList" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="requiredCreateFields.includes(field)" />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -90,6 +92,84 @@
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <div v-if="actionForm" class="modal-backdrop" data-testid="action-modal">
+      <form class="modal" @submit.prevent="submitActionForm">
+        <h3>{{ actionForm.action }}：{{ actionForm.rowId }}</h3>
+        <p class="page-desc">按实际作业情况填写，留空则沿用记录里的值。</p>
+        <label v-for="field in actionForm.fields" :key="field" class="create-field">
+          <span>{{ field }}</span>
+          <input v-model="actionForm.values[field]" :data-testid="`action-input-${field}`" :placeholder="field" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="actionForm = null">取消</button>
+          <button class="btn primary" data-testid="submit-action" type="submit">提交</button>
+        </div>
+      </form>
+    </div>
+
+    <section v-if="workflowEnabled" class="relay-board" data-testid="relay-board">
+      <div class="relay-head">
+        <h3>耕耘中断续办</h3>
+        <label class="relay-field">
+          <span>田块编号</span>
+          <input v-model="ledgerField" data-testid="ledger-field" @change="reloadWorkflow" />
+        </label>
+      </div>
+      <p v-if="actionLog" class="relay-log" data-testid="action-log">{{ actionLog }}</p>
+
+      <h4>待办接续联</h4>
+      <p v-if="!pendingItems.length" class="page-desc" data-testid="pending-empty">{{ pendingMessage || '没有待办的接续作业联' }}</p>
+      <div v-else class="table-scroll"><table class="data-table">
+        <thead>
+          <tr>
+            <th>接续联编号</th><th>原作业</th><th>原驾驶员</th><th>备机驾驶员</th>
+            <th>状态</th><th>约定范围</th><th>现在可开工范围</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="item in pendingItems" :key="item.id" :data-testid="`pending-${item.id}`">
+            <td>{{ item.接续联编号 }}</td>
+            <td>{{ item.原作业编号 }}</td>
+            <td>{{ item.原驾驶员 }}</td>
+            <td>{{ item.备机驾驶员 }}</td>
+            <td>{{ item.状态 }}</td>
+            <td>{{ item.约定范围 }}</td>
+            <td data-testid="pending-range">{{ item.可开工范围 }}（{{ item.可开工亩数 }} 亩）</td>
+            <td class="row-actions">
+              <button class="link" type="button" data-testid="pending-claim" @click="claimPending(item)">
+                {{ item.状态 === '待签出' ? '签出接续联' : '凭联开工' }}
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <h4>田块完成台账（按地段）</h4>
+      <p v-if="!ledger || !ledger.segments.length" class="page-desc" data-testid="ledger-empty">
+        {{ ledgerField }} 暂无已查实的完成地段
+      </p>
+      <template v-else>
+        <p class="page-desc" data-testid="ledger-total">
+          累计完成 {{ ledger.total }} 亩，范围冲突 {{ ledger.conflict_count }} 条
+        </p>
+        <div class="table-scroll"><table class="data-table">
+          <thead>
+            <tr><th>地段范围</th><th>记录类型</th><th>实际驾驶员</th><th>农机编号</th><th>核定亩数</th><th>计亩说明</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="segment in ledger.segments" :key="segment.记录id" :data-testid="`segment-${segment.记录id}`">
+              <td>{{ segment.作业范围 }}</td>
+              <td>{{ segment.记录类型 }}</td>
+              <td>{{ segment.实际驾驶员 }}</td>
+              <td>{{ segment.农机编号 }}</td>
+              <td>{{ segment.核定亩数 }}</td>
+              <td><span :class="{ 'error-text': segment.是否冲突 }">{{ segment.计亩说明 }}</span></td>
+            </tr>
+          </tbody>
+        </table></div>
+      </template>
+    </section>
 
     <div v-if="crossLinks.length" class="cross-module">
       <h3>跨模块联动</h3>
@@ -113,10 +193,13 @@ import {
   createEntry,
   downloadEntries,
   listEntries,
+  loadRelayPending,
+  loadTillageLedger,
   moduleMeta,
   runAction as applyAction,
   CROSS_MODULE_MAP,
 } from '@/api/backend-service'
+import type { LedgerResult, RelayPendingItem } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -129,6 +212,16 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const createFieldList = computed(() => [
+  ...meta.fields.filter((field) => meta.createFields?.includes(field) || !meta.createFields),
+  ...(meta.createFields ?? []).filter((field) => !meta.fields.includes(field)),
+])
+const requiredCreateFields = computed(() => createFieldList.value.slice(0, 3))
+const createHint = computed(() =>
+  meta.key === 'relay'
+    ? '原作业编号可填耕耘记录的登记编号（如 TILL-0001）或 id；约定亩数不填时沿用原作业范围。'
+    : '按字段填写后提交，保存为草稿再确认。',
+)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -159,7 +252,7 @@ async function exportRows() {
 }
 
 function openCreate() {
-  createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+  createValues.value = Object.fromEntries(createFieldList.value.map((field) => [field, '']))
   errorMessage.value = ''
   showCreate.value = true
 }
@@ -179,12 +272,53 @@ async function submitCreate() {
   }
 }
 
-async function runAction(action: string, row: EntryRow) {
+function actionHint(action: string): string {
+  const fields = meta.actionFields?.[action]
+  if (!fields?.length) return action
+  return `${action}：需填写 ${fields.join('、')}`
+}
+
+type ActionForm = {
+  action: string
+  rowId: number
+  fields: string[]
+  values: Record<string, string>
+}
+
+const actionForm = ref<ActionForm | null>(null)
+
+function runAction(action: string, row: EntryRow) {
+  const fields = meta.actionFields?.[action] ?? []
+  if (!fields.length) {
+    void submitAction(action, Number(row.id), {})
+    return
+  }
+  actionForm.value = {
+    action,
+    rowId: Number(row.id),
+    fields,
+    values: Object.fromEntries(fields.map((field) => [field, String(row[field] ?? '')])),
+  }
+}
+
+async function submitActionForm() {
+  const form = actionForm.value
+  if (!form) return
+  const values = Object.fromEntries(
+    Object.entries(form.values).filter(([, value]) => value.trim() !== ''),
+  )
+  actionForm.value = null
+  await submitAction(form.action, form.rowId, values)
+}
+
+async function submitAction(action: string, rowId: number, values: Record<string, string>) {
   errorMessage.value = ''
   try {
-    const result = await applyAction(meta.key, Number(row.id), action)
+    const result = await applyAction(meta.key, rowId, action, values)
     if (!result.ok) throw new Error(result.message)
+    actionLog.value = result.message
     await reload()
+    await reloadWorkflow()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
   }
@@ -204,7 +338,49 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+onMounted(async () => {
+  await reload()
+  await reloadWorkflow()
+})
+
+// ---- 耕耘中断续办 ----
+const actionLog = ref('')
+const pendingItems = ref<RelayPendingItem[]>([])
+const pendingMessage = ref('')
+const ledgerField = ref('FIEL-0001')
+const ledger = ref<LedgerResult | null>(null)
+
+const workflowEnabled = computed(() => ['tillage', 'relay'].includes(meta.key))
+
+async function reloadWorkflow() {
+  if (!workflowEnabled.value) return
+  try {
+    const pending = await loadRelayPending(ledgerField.value)
+    pendingItems.value = pending.items
+    pendingMessage.value = pending.message
+    ledger.value = await loadTillageLedger(ledgerField.value)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '续办数据读取失败'
+  }
+}
+
+async function claimPending(item: RelayPendingItem) {
+  if (!item.可开工起亩 && item.可开工起亩 !== 0) return
+  errorMessage.value = ''
+  try {
+    const action = item.状态 === '待签出' ? '签出接续联' : '凭联开工'
+    const values: Record<string, string> = action === '凭联开工'
+      ? { 实际起亩: String(item.可开工起亩), 实际止亩: String(item.可开工止亩) }
+      : {}
+    const result = await applyAction('relay', item.id, action, values)
+    if (!result.ok) throw new Error(result.message)
+    actionLog.value = result.message
+    await reload()
+    await reloadWorkflow()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '接续联操作失败'
+  }
+}
 
 // ---- 跨模块联动 ----
 import { request } from '@/api/client'

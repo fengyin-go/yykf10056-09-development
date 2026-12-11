@@ -19,6 +19,10 @@ export type ModuleMeta = {
   actionTargets: Record<string, string>
   hold?: { action: string; source: string; match_field: string; source_status: string; message: string } | null
   metrics: string[]
+  /** 动作需要的补充参数：动作名 → 字段名列表 */
+  actionFields?: Record<string, string[]>
+  /** 登记时额外的可选字段（不在列表列里，但需要录入） */
+  createFields?: string[]
 }
 
 export type PageResult = {

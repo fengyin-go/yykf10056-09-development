@@ -1,4 +1,3 @@
-"""领域服务注册表：通用资源路由按模块 key 分派到独立业务服务。"""
 from __future__ import annotations
 
 from app.services.base import BaseModuleService
@@ -7,6 +6,7 @@ from app.services.season import SeasonService
 from app.services.machine import MachineService
 from app.services.task import TaskService
 from app.services.tillage import TillageService
+from app.services.relay import RelayService
 from app.services.seed import SeedService
 from app.services.irrigate import IrrigateService
 from app.services.fertilize import FertilizeService
@@ -29,6 +29,7 @@ SERVICES: dict[str, BaseModuleService] = {
     "machine": MachineService(),
     "task": TaskService(),
     "tillage": TillageService(),
+    "relay": RelayService(),
     "seed": SeedService(),
     "irrigate": IrrigateService(),
     "fertilize": FertilizeService(),

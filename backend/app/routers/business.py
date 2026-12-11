@@ -104,6 +104,24 @@ def task_to_machine(task_id: int):
     return result
 
 
+@router.get("/tillage-ledger")
+def tillage_ledger(field_code: str = Query(..., min_length=1)):
+    """耕耘记录 → 按地段汇总完成事实，标明每段实际是哪台机、哪位驾驶员做的。"""
+    svc = SERVICES.get("tillage")
+    if not svc:
+        raise HTTPException(500, "tillage 服务未就绪")
+    return svc.field_summary(field_code)
+
+
+@router.get("/relay-pending")
+def relay_pending(field_code: str | None = Query(default=None)):
+    """耕耘中断续办 → 待办：列出未核销接续联和现在可开工的范围。"""
+    svc = SERVICES.get("relay")
+    if not svc:
+        raise HTTPException(500, "relay 服务未就绪")
+    return svc.pending_work(field_code)
+
+
 @router.get("/change-hold-plan")
 def change_hold_plan():
     """变更签收 → 种植计划 action_hold 阻塞检查"""

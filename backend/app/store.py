@@ -31,17 +31,37 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def edit(self, *modules):
+        """Hold one write transaction over several modules.
+
+        A continuation chit is confirmed together with its segment ledger and
+        the original tillage record, so all of them must come from the same
+        snapshot and be written back atomically.
+        """
+        wanted = list(dict.fromkeys(modules))
+        if not wanted:
+            raise ValueError("edit() 至少需要一个模块")
+        active = self.active.get()
+        if active:
+            # 事务内再开事务：并入同一快照，由最外层统一提交。
+            db, records = active
+            for module in wanted:
+                if module not in records:
+                    records[module] = self.read(db, module)
+            yield records
+            return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module) for module in wanted}
+            token = self.active.set((db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for module, rows in records.items():
+                    db.execute(
+                        "INSERT INTO modules(name, records) VALUES(?,?) "
+                        "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                        (module, json.dumps(rows, ensure_ascii=False)),
+                    )
             finally:
                 self.active.reset(token)
 
@@ -53,18 +73,25 @@ class Store:
         return json.loads(row[0]) if row else []
 
     def module_names(self):
-        return sorted(SEED_ROWS)
+        return self.marketplace()
 
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            if module in records:
+                return records[module]
+            return self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 
     def find(self, module, entry_id):
         return next((row for row in self.rows(module) if row["id"] == entry_id), None)
+
+    def marketplace(self):
+        """All modules known to the store, including ones added after seeding."""
+        with closing(self.connect()) as db:
+            return [row[0] for row in db.execute("SELECT name FROM modules ORDER BY name")]
 
     def overview(self):
         with closing(self.connect()) as db:

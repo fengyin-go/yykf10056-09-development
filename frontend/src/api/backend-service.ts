@@ -1,4 +1,4 @@
-import { request } from './client'
+import { request, fetchJson } from './client'
 import { moduleMeta } from '@/data/modules'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
@@ -38,12 +38,58 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string | number> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
   })
   return await response.json()
+}
+
+/** 带地段范围的跨模块查询：续办待办与田块台账 */
+export type RelayPendingItem = {
+  id: number
+  接续联编号: string
+  田块编号: string
+  原作业编号: string
+  原驾驶员: string
+  备机驾驶员: string
+  状态: string
+  约定范围: string
+  可开工范围: string
+  可开工亩数: number
+  可开工起亩: number | string
+  可开工止亩: number | string
+}
+
+export type LedgerSegment = {
+  记录id: number
+  登记编号: string
+  作业范围: string
+  实际驾驶员: string
+  农机编号: string
+  记录类型: string
+  核定亩数: number
+  是否冲突: boolean
+  计亩说明: string
+}
+
+export type LedgerResult = {
+  ok: boolean
+  field_code: string
+  total: number
+  segments: LedgerSegment[]
+  conflict_count: number
+}
+
+export async function loadRelayPending(fieldCode = ''): Promise<{ count: number; items: RelayPendingItem[]; message: string }> {
+  const query = fieldCode ? `?field_code=${encodeURIComponent(fieldCode)}` : ''
+  return fetchJson(`/api/business/relay-pending${query}`)
+}
+
+export async function loadTillageLedger(fieldCode: string): Promise<LedgerResult> {
+  return fetchJson(`/api/business/tillage-ledger?field_code=${encodeURIComponent(fieldCode)}`)
 }
 
 export async function downloadEntries(
@@ -99,6 +145,12 @@ export const CROSS_MODULE_MAP: Record<string, Array<{ label: string; endpoint: s
   ],
   task: [
     { label: '农机调配匹配', endpoint: 'task-machine' },
+  ],
+  tillage: [
+    { label: '续办待办范围', endpoint: 'relay-pending' },
+  ],
+  relay: [
+    { label: '续办待办范围', endpoint: 'relay-pending' },
   ],
   change: [
     { label: '计划阻塞检查', endpoint: 'change-hold-plan' },
